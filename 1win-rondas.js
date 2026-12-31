@@ -1,9 +1,8 @@
 // ==UserScript==
 // @name         Aviator monitor 1win (solo lectura)
-// @version      4.1
-// @match        https://1win.com/*
-// @match        https://1win.lat/*
-// @match        https://violentmoney.com/*
+// @version      4.2
+// @match        https://*.1win.com/*
+// @match        https://*.1win.lat/*
 // @match        https://*.violentmoney.com/*
 // @match        https://*.spribegaming.com/*
 // @run-at       document-start
@@ -49,7 +48,10 @@
 
   const redact = o => JSON.parse(JSON.stringify(o, (k, x) => SECRET.test(k) ? '***' : x));
 
-  // Dentro del juego: escuchar el WebSocket sin modificar ni enviar nada
+  // Dentro del juego: escuchar el WebSocket sin modificar ni enviar nada.
+  // Funciona si el juego corre en la página principal (sin iframe) o en un iframe,
+  // y sin depender del dominio: solo se reenvían paquetes SFS válidos de los
+  // comandos del Aviator; el resto de los sockets se ignoran en silencio.
   function hook() {
     const Native = window.WebSocket;
     let queue = Promise.resolve();
@@ -57,22 +59,31 @@
     // leer su origen por ser cross-origin, se usa '*' (los datos van redactados).
     let topOrigin = '*';
     try { topOrigin = window.top.location.origin; } catch (_) {}
-    const send = m => window.top.postMessage({ aviatorMon: m }, topOrigin);
+    const send = m => { try { window.top.postMessage({ aviatorMon: m }, topOrigin); } catch (_) {} };
     window.WebSocket = class extends Native {
       constructor(...args) {
         super(...args);
-        if (!String(args[0]).includes('/BlueBox/websocket')) return;
-        send({ status: 'conectando' });
-        this.addEventListener('open', () => send({ status: 'conectado' }));
-        this.addEventListener('close', () => send({ status: 'desconectado' }));
+        let esJuego = /bluebox/i.test(String(args[0]));
+        let avisoEstado = false, avisoError = false;
+        this.addEventListener('open', () => { if (esJuego && !avisoEstado) { avisoEstado = true; send({ status: 'conectado' }); } });
+        this.addEventListener('close', () => { if (esJuego) send({ status: 'desconectado' }); });
         this.addEventListener('message', e => {
           const at = Date.now();
           queue = queue.then(async () => {
             const data = e.data instanceof Blob ? await e.data.arrayBuffer() : e.data;
-            const msg = await packet(data);
-            const cmd = msg.c === 1 && msg.p.c, d = cmd && msg.p.p;
+            let msg;
+            try { msg = await packet(data); } catch (_) { return; }
+            const cmd = msg && msg.c === 1 && msg.p && msg.p.c, d = cmd && msg.p.p;
+            if (!cmd) return;
+            if (!esJuego && (cmd === 'init' || cmd === 'changeState' || cmd === 'roundChartInfo' || cmd === 'x')) {
+              esJuego = true;
+              if (!avisoEstado) { avisoEstado = true; send({ status: 'conectado' }); }
+            }
+            if (!esJuego) return;
             if (cmd === 'init' || cmd === 'changeState' || cmd === 'roundChartInfo' || cmd === 'x') send({ at, cmd, data: redact(d) });
-          }).catch(err => send({ status: 'error: ' + err.message }));
+          }).catch(err => {
+            if (esJuego && !avisoError) { avisoError = true; send({ status: 'error: ' + err.message }); }
+          });
         });
       }
     };
@@ -149,7 +160,7 @@
   // ===== Panel PC: el dashboard completo se abre en otra pestaña =====
   // El HTML va embebido (gzip + base64) para que el userscript sea autocontenido.
   const DASH_B64 = (
-    'H4sIAFuoNmsC/+S9WZPbyLog9q5fgaa6dQkViALApbiIpSlt3erWdlRq9aIj1wFJsAgVCLABsBZRjJgHLzOOG3bMvWM/OWJiHOGYcISvHTfmweMJhx+m/8n5BfMT/H25IRMLySqp74N9+ogFJDK/3L49v8y899Wj' +
+    'H4sIAImuNmsC/+S9WZPbyLog9q5fgaa6dQkViALApbiIpSlt3erWdlRq9aIj1wFJsAgVCLABsBZRjJgHLzOOG3bMvWM/OWJiHOGYcISvHTfmweMJhx+m/8n5BfMT/H25IRMLySqp74N9+ogFJDK/3L49v8y899Wj' +
     'lw/f/PLqsTZL58HhrXv4Rwvc8HRY85IaJnjuBP7MvdTVxjM3Trx0WPvxzZNGt8aTQ3fuDWvnvnexiOK0po2jMPVCyHbhT9LZ0Ha6FuZN/TTwDuMocRvnXpz4v//7UHOa2quH9/bpp1v3kvQK//bjKEpXtzSt0Rid' +
     '9m9bruXZ3QG8Jct46o69/m3btrvOgZTkQNqBYzWbmDaK4okX9287jjNuNQcEUOpdpv3b3oE3nnYwz3yZepP+7W6757jjAcngBlBkMmmNpvjuzkcIY9oe9VoOhQFth7qnrQNnRGDECGHaPbAPbHw9jT0v7N9utibN' +
     'Xo+0I1hC/o7ltqcuhTCPwqi/9MnfZAHtNo6fPIfnxmvvdBm4sfHcC4PIeBiFSRS4iSHyDW6tb91djaLLRuJ/9MPTPu0jdPVyMHfjUz/sW4OFO5ngN2t9C+fRGEWTq9XIHZ+dxtEynPTP3biOQ6oPxlEQxewdR0Yf' +
@@ -1068,11 +1079,14 @@
     addEventListener('message', e => {
       const m = e.data && e.data.aviatorMon;
       if (!m || !/^https:/.test(e.origin)) return;
-      // Solo mensajes del iframe del juego incrustado en esta página,
-      // sin importar el dominio que use el casino para servir el juego.
-      let esFrameHijo = false;
-      try { esFrameHijo = !!e.source && e.source !== window && Array.from(window.frames).includes(e.source); } catch (_) {}
-      if (!esFrameHijo) return;
+      // Acepta el hook de la misma página (juego sin iframe) o el iframe del
+      // juego incrustado, sin importar el dominio que use el casino.
+      let valido = false;
+      try {
+        if (e.source === window && e.origin === location.origin) valido = true;
+        else if (e.source && Array.from(window.frames).includes(e.source)) valido = true;
+      } catch (_) {}
+      if (!valido) return;
       if (m.status) {
         textoEstado = m.status;
         conectado = m.status === 'conectado';
@@ -1129,7 +1143,9 @@
     }, 1000);
   }
 
-  if (typeof window === 'undefined') module.exports = { packet, redact, track, row, live, putHist, initHist, hist };
-  else if (window === window.top) panel();
-  else hook(); // iframe del juego: espiar el WebSocket /BlueBox
+  if (typeof module !== 'undefined') module.exports = { packet, redact, track, row, live, putHist, initHist, hist };
+  if (typeof window !== 'undefined') {
+    hook(); // espía el WebSocket del juego en esta página (principal o iframe)
+    if (window === window.top) panel();
+  }
 })();
