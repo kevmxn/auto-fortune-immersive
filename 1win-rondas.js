@@ -1,12 +1,10 @@
 // ==UserScript==
 // @name         Aviator monitor 1win (solo lectura)
-// @version      4.2
-// @match        https://*.1win.com/*
-// @match        https://*.1win.lat/*
-// @match        https://*.violentmoney.com/*
-// @match        https://*.spribegaming.com/*
+// @version      4.3
+// @match        https://*/*
 // @run-at       document-start
 // @grant        none
+// @inject-into  page
 // ==/UserScript==
 (() => {
   'use strict';
@@ -160,7 +158,7 @@
   // ===== Panel PC: el dashboard completo se abre en otra pestaña =====
   // El HTML va embebido (gzip + base64) para que el userscript sea autocontenido.
   const DASH_B64 = (
-    'H4sIAImuNmsC/+S9WZPbyLog9q5fgaa6dQkViALApbiIpSlt3erWdlRq9aIj1wFJsAgVCLABsBZRjJgHLzOOG3bMvWM/OWJiHOGYcISvHTfmweMJhx+m/8n5BfMT/H25IRMLySqp74N9+ogFJDK/3L49v8y899Wj' +
+    'H4sIAKWvNmsC/+S9WZPbyLog9q5fgaa6dQkViALApbiIpSlt3erWdlRq9aIj1wFJsAgVCLABsBZRjJgHLzOOG3bMvWM/OWJiHOGYcISvHTfmweMJhx+m/8n5BfMT/H25IRMLySqp74N9+ogFJDK/3L49v8y899Wj' +
     'lw/f/PLqsTZL58HhrXv4Rwvc8HRY85IaJnjuBP7MvdTVxjM3Trx0WPvxzZNGt8aTQ3fuDWvnvnexiOK0po2jMPVCyHbhT9LZ0Ha6FuZN/TTwDuMocRvnXpz4v//7UHOa2quH9/bpp1v3kvQK//bjKEpXtzSt0Rid' +
     '9m9bruXZ3QG8Jct46o69/m3btrvOgZTkQNqBYzWbmDaK4okX9287jjNuNQcEUOpdpv3b3oE3nnYwz3yZepP+7W6757jjAcngBlBkMmmNpvjuzkcIY9oe9VoOhQFth7qnrQNnRGDECGHaPbAPbHw9jT0v7N9utibN' +
     'Xo+0I1hC/o7ltqcuhTCPwqi/9MnfZAHtNo6fPIfnxmvvdBm4sfHcC4PIeBiFSRS4iSHyDW6tb91djaLLRuJ/9MPTPu0jdPVyMHfjUz/sW4OFO5ngN2t9C+fRGEWTq9XIHZ+dxtEynPTP3biOQ6oPxlEQxewdR0Yf' +
@@ -1056,7 +1054,7 @@
   }
 
   // En 1win: panel visible solo en la URL de Aviator
-  function panel() {
+  function panel(forzarVisible) {
     const KEY = 'aviatorRondas', st = {};
     let rounds = [], box, info, table, now;
     try { rounds = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
@@ -1139,13 +1137,16 @@
         document.body.append(box);
         draw();
       }
-      box.hidden = !/aviator/i.test(decodeURIComponent(location.pathname));
+      box.hidden = forzarVisible ? false : !/aviator/i.test(decodeURIComponent(location.pathname));
     }, 1000);
   }
 
   if (typeof module !== 'undefined') module.exports = { packet, redact, track, row, live, putHist, initHist, hist };
   if (typeof window !== 'undefined') {
-    hook(); // espía el WebSocket del juego en esta página (principal o iframe)
-    if (window === window.top) panel();
+    const host = location.hostname;
+    const esJuego = host.includes('spribe'); // el juego se sirve desde un host con "spribe"
+    const esCasino = /(^|\.)(1win\.com|1win\.lat|violentmoney\.com)$/.test(host);
+    if (esJuego || esCasino) hook(); // espía el WebSocket del juego en esta página (principal o iframe)
+    if ((esCasino || esJuego) && window === window.top) panel(esJuego); // panel en el casino o en el juego si es la página principal
   }
 })();
